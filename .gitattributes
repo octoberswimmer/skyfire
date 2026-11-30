@@ -1,0 +1,3 @@
+# The HTML samples are compared byte for byte with reference trees; some
+# test carriage returns, which line ending conversion would remove.
+eshtml/testdata/samples/** -text
