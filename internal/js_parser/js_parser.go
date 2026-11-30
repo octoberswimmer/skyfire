@@ -7089,7 +7089,22 @@ func (p *parser) parseClass(classKeyword logger.Range, name *ast.LocRef, classOp
 		// because "extends" clauses aren't that frequent, so it should be ok.
 		if p.options.ts.Parse {
 			if p.est != nil {
-				estClass.superTypeArguments = p.tsTypeArgumentsOpt(false)
+				// Type arguments followed by a line break, as in "extends B<T>"
+				// with "implements" or "{" on the next line, were not
+				// backtracked: TypeScript reads them as an instantiation
+				// expression, and typescript-estree, which takes a heritage
+				// clause's expression and type arguments apart, gives them as
+				// the class's superTypeArguments. Parentheses keep the
+				// instantiation expression.
+				if inst, ok := extendsOrNil.Data.(*js_ast.ETSExpr); ok && inst.Kind == js_ast.TSExprInstantiation {
+					if _, parenthesized := p.est.parens[extendsOrNil.Data]; !parenthesized {
+						extendsOrNil = inst.Value
+						estClass.superTypeArguments, _ = inst.Type.(estreeast.Node)
+					}
+				}
+				if estClass.superTypeArguments == nil {
+					estClass.superTypeArguments = p.tsTypeArgumentsOpt(false)
+				}
 			} else {
 				p.skipTypeScriptTypeArguments(skipTypeScriptTypeArgumentsOpts{})
 			}
