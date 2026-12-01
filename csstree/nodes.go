@@ -257,7 +257,7 @@ type Feature struct {
 	Base
 	Kind  string
 	Name  string
-	Value Node
+	Value Node // *Identifier, *Number, *Dimension, *Ratio, *Function or nil
 }
 
 type FeatureFunction struct {
@@ -265,6 +265,16 @@ type FeatureFunction struct {
 	Kind    string
 	Feature string
 	Value   Node
+}
+
+type FeatureRange struct {
+	Base
+	Kind            string
+	Left            Node
+	LeftComparison  string
+	Middle          Node
+	RightComparison *string
+	Right           Node // nil without a second comparison
 }
 
 type Function struct {
@@ -355,6 +365,12 @@ type PseudoElementSelector struct {
 	Base
 	Name     string
 	Children []Node // nil without parentheses
+}
+
+type Ratio struct {
+	Base
+	Left  Node // *Number or *Function
+	Right Node // *Number, *Function or nil
 }
 
 type Raw struct {
@@ -468,6 +484,9 @@ func (n *Feature) fields() []field {
 func (n *FeatureFunction) fields() []field {
 	return []field{{"kind", n.Kind}, {"feature", n.Feature}, {"value", n.Value}}
 }
+func (n *FeatureRange) fields() []field {
+	return []field{{"kind", n.Kind}, {"left", n.Left}, {"leftComparison", n.LeftComparison}, {"middle", n.Middle}, {"rightComparison", optString(n.RightComparison)}, {"right", n.Right}}
+}
 func (n *Function) fields() []field { return []field{{"name", n.Name}, {"children", n.Children}} }
 func (n *GeneralEnclosed) fields() []field {
 	return []field{{"kind", n.Kind}, {"function", optString(n.Function)}, {"children", n.Children}}
@@ -495,8 +514,9 @@ func (n *PseudoClassSelector) fields() []field {
 func (n *PseudoElementSelector) fields() []field {
 	return []field{{"name", n.Name}, {"children", n.Children}}
 }
-func (n *Raw) fields() []field  { return []field{{"value", n.Value}} }
-func (n *Rule) fields() []field { return []field{{"prelude", n.Prelude}, {"block", optNode(n.Block)}} }
+func (n *Ratio) fields() []field { return []field{{"left", n.Left}, {"right", n.Right}} }
+func (n *Raw) fields() []field   { return []field{{"value", n.Value}} }
+func (n *Rule) fields() []field  { return []field{{"prelude", n.Prelude}, {"block", optNode(n.Block)}} }
 func (n *Scope) fields() []field {
 	return []field{{"root", n.Root}, {"limit", n.Limit}}
 }

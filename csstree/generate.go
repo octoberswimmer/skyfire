@@ -247,6 +247,18 @@ func (g *generator) node(n Node) {
 		g.token(tFunction, n.Feature+"(")
 		g.node(n.Value)
 		g.token(tRightParenthesis, ")")
+	case *FeatureRange:
+		g.token(tLeftParenthesis, "(")
+		g.node(n.Left)
+		g.tokenize(n.LeftComparison)
+		g.node(n.Middle)
+		if n.Right != nil {
+			if n.RightComparison != nil {
+				g.tokenize(*n.RightComparison)
+			}
+			g.node(n.Right)
+		}
+		g.token(tRightParenthesis, ")")
 	case *Function:
 		g.token(tFunction, n.Name+"(")
 		g.children(n.Children, nil)
@@ -309,6 +321,17 @@ func (g *generator) node(n Node) {
 		g.token(tColon, ":")
 		g.token(tColon, ":")
 		g.pseudo(n.Name, n.Children)
+	case *Ratio:
+		// For a Ratio without a right term, CSSTree's generator calls
+		// this.node(Number, 1) and throws "Unknown node type: undefined";
+		// the parser builds no such Ratio in a tree it returns, since the
+		// Feature or FeatureRange around it fails, and the right term is
+		// left out here.
+		g.node(n.Left)
+		g.token(tDelim, "/")
+		if n.Right != nil {
+			g.node(n.Right)
+		}
 	case *Raw:
 		g.tokenize(n.Value)
 	case *Rule:

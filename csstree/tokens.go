@@ -353,6 +353,9 @@ func (s *stream) next() {
 	}
 }
 
+// skip moves count tokens forward or back. As in CSSTree, eof stays set
+// when the stream moves back from the end, so a parse that goes back to
+// its start after reaching the end (parseWithFallback) sees the end at once.
 func (s *stream) skip(count int) {
 	next := s.tokenIndex + count
 	if next < len(s.toks) {
@@ -360,7 +363,6 @@ func (s *stream) skip(count int) {
 		s.tokenStart = s.toks[next].start
 		s.tokenType = s.toks[next].kind
 		s.tokenEnd = s.toks[next].end
-		s.eof = false
 	} else {
 		s.tokenIndex = len(s.toks)
 		s.next()
@@ -395,6 +397,22 @@ func (s *stream) lookupTypeNonSC(idx int) tkind {
 		}
 	}
 	return tEOF
+}
+
+// lookupOffsetNonSC returns the offset from the current token of the
+// token that is the idx-th one that is not white space or a comment, or 0
+// when there is none (CSSTree returns the EOF type, 0).
+func (s *stream) lookupOffsetNonSC(idx int) int {
+	for offset := s.tokenIndex; offset < len(s.toks); offset++ {
+		k := s.toks[offset].kind
+		if k != tWhiteSpace && k != tComment {
+			if idx == 0 {
+				return offset - s.tokenIndex
+			}
+			idx--
+		}
+	}
+	return 0
 }
 
 func (s *stream) lookupNonWSType(offset int) tkind {

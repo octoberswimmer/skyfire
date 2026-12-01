@@ -387,17 +387,22 @@ text := csstree.Generate(value)
   combinators (`>>>`) and `/deep/`. The rest of the tree is built with the
   procedures of CSSTree's parser (style sheets, rules, blocks, at-rules,
   declarations, `Raw` fallbacks, the value recognizer with `var()` and
-  `expression()`, attribute and pseudo-class selectors, `An+B`,
-  `@supports` conditions, `@scope`, `@page` and `@import`), ported from
+  `expression()`, attribute and pseudo-class selectors, `An+B`, and the
+  preludes of `@media`, `@container`, `@supports`, `@layer`, `@nest`,
+  `@scope`, `@page` and `@import` with their media queries, conditions,
+  features, ranges and ratios), ported from
   CSSTree, whose license (MIT) is in `csstree/LICENSE-csstree`; the visitor
   keys and the parse options come from `@eslint/css` (Apache-2.0,
   `csstree/LICENSE-eslint-css`).
-- The preludes of `@media`, `@container`, `@layer` and `@nest`, and of
-  `@import` with media queries, are not converted: they are the `Raw` node
-  that CSSTree gives when such a prelude does not parse (from the first
-  token of the prelude to the last one before `{` or `;`). The `@keyframes`
-  block selectors (`from`, `to`, percentages), which esbuild's selector
-  parser rejects, are read as CSSTree reads them.
+- The `@keyframes` block selectors (`from`, `to`, percentages), which
+  esbuild's selector parser rejects, are read as CSSTree reads them.
+- CSSTree's quirks are kept where they change the tree: a range with `=`,
+  such as `(width = 600px)`, is a `GeneralEnclosed` (CSSTree does not
+  consume the `=`, so the term after it does not parse), and a parse that
+  falls back after reaching the end of the input keeps the end of the input
+  as its position (CSSTree's token stream does not clear its end flag when
+  it moves back), so in `@container card (width > 1px` with no closing
+  parenthesis the prelude ends after the `(`.
 - SCSS is parsed as `@eslint/css` parses it, as CSS with `Raw` nodes; the
   corpus below matches, but SCSS is not a goal of the package.
 
@@ -407,8 +412,11 @@ parses and `generate()` output of a JSON list of values (`--values FILE`),
 with the installed packages named by `CSSTREE_NODE_MODULES`.
 `go run ./csstree/internal/compare -ref DIR -root DIR -list FILE` compares
 the package's trees with such references, and with `-values FILE
--values-ref FILE` its value parses. The samples in `csstree/testdata/samples`
-and the values in `csstree/testdata/values.json` are compared in the
+-values-ref FILE` its value parses. With `--preludes FILE` it writes
+CSSTree's `generate()` of each node of the file's at-rule preludes. The
+samples in `csstree/testdata/samples`, the values in
+`csstree/testdata/values.json` and the generated preludes of
+`csstree/testdata/samples/at-rule-preludes.css` are compared in the
 package's tests.
 
 Corpus comparisons, every node, property, location and comment:
@@ -416,8 +424,7 @@ Corpus comparisons, every node, property, location and comment:
 - 548 `.css` files of lwc-recipes, dreamhouse-lwc, ebikes-lwc,
   design-system-react, Nonprofit-Success-Pack, NebulaLogger, sldsx and
   aura (forcedotcom/aura, without vendored ckeditor and generated docs):
-  548 identical, with 1035 unconverted `@media` preludes compared by
-  their start.
+  548 identical.
 - 169 `.scss` files of sldsx: 169 identical.
 - 1499 `.css` files of npm packages (under 300 KB, minified files left
   out): 1499 identical.

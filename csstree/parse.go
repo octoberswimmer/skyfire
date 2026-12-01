@@ -457,15 +457,18 @@ func (p *parser) atrule(isDeclaration, allowNestedRules bool) Node {
 	return &Atrule{Base: Base{Loc: p.location(start, p.tokenStart)}, Name: name, Prelude: prelude, Block: block}
 }
 
-// atrulePrelude parses the prelude of an at-rule. The preludes of @media,
-// @container, @layer and @nest are not converted: they give the Raw node
-// that CSSTree gives when their prelude does not parse.
 func (p *parser) atrulePrelude(name string) Node {
 	p.skipSC()
 	var children []Node
 	switch name {
-	case "media", "container", "layer", "nest":
-		p.error("prelude not converted", -1)
+	case "media":
+		children = []Node{p.mediaQueryList()}
+	case "container":
+		children = p.containerPrelude()
+	case "layer":
+		children = []Node{p.layerList()}
+	case "nest":
+		children = []Node{p.selectorList()}
 	case "supports":
 		children = []Node{p.condition("supports")}
 	case "page":

@@ -122,6 +122,59 @@ func TestParseValue_matches_CSSTree(t *testing.T) {
 	}
 }
 
+// testdata/at-rule-preludes-generated.json holds CSSTree's generate() of
+// each node of the at-rule preludes of testdata/samples/at-rule-preludes.css
+// (dump-csstree.js --preludes).
+func TestGenerate_matches_CSSTree_for_the_nodes_of_at_rule_preludes(t *testing.T) {
+	src, err := os.ReadFile("testdata/samples/at-rule-preludes.css")
+	if err != nil {
+		t.Fatal(err)
+	}
+	data, err := os.ReadFile("testdata/at-rule-preludes-generated.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	type generated struct {
+		Type      string `json:"type"`
+		Offset    *int   `json:"offset"`
+		Generated string `json:"generated"`
+	}
+	var want []generated
+	if err := json.Unmarshal(data, &want); err != nil {
+		t.Fatal(err)
+	}
+	sheet, _ := Parse(string(src), Options{})
+	var got []generated
+	Walk(sheet, func(n Node) bool {
+		a, ok := n.(*Atrule)
+		if !ok || a.Prelude == nil {
+			return true
+		}
+		Walk(a.Prelude, func(n Node) bool {
+			g := generated{Type: n.Type(), Generated: Generate(n)}
+			if loc := n.GetLoc(); loc != nil {
+				g.Offset = &loc.Start.Offset
+			}
+			got = append(got, g)
+			return true
+		}, nil)
+		return true
+	}, nil)
+	if len(got) != len(want) {
+		t.Fatalf("%d nodes, want %d", len(got), len(want))
+	}
+	for i := range want {
+		if jsonString(got[i]) != jsonString(want[i]) {
+			t.Errorf("node %d: got %s, want %s", i, jsonString(got[i]), jsonString(want[i]))
+		}
+	}
+}
+
+func jsonString(v any) string {
+	data, _ := json.Marshal(v)
+	return string(data)
+}
+
 func TestDeclarationProperties(t *testing.T) {
 	sheet, _ := Parse(".a { color: var(--slds-x, 1px) !important; --y: z }", Options{})
 	rule := sheet.Children[0].(*Rule)
@@ -159,7 +212,7 @@ func TestDeclarationProperties(t *testing.T) {
 }
 
 func TestEachChildFollowsTheVisitorKeys(t *testing.T) {
-	sheet, _ := Parse("@media x { .a:not(.b) > .c { top: calc(1px + 2px) } }", Options{})
+	sheet, _ := Parse("@media x and (min-width: 1px) { .a:not(.b) > .c { top: calc(1px + 2px) } }", Options{})
 	var types []string
 	Walk(sheet, func(n Node) bool {
 		if _, ok := VisitorKeys[n.Type()]; !ok {
@@ -168,7 +221,7 @@ func TestEachChildFollowsTheVisitorKeys(t *testing.T) {
 		types = append(types, n.Type())
 		return n.Type() != "Function"
 	}, nil)
-	want := "StyleSheet Atrule Raw Block Rule SelectorList Selector ClassSelector PseudoClassSelector SelectorList Selector ClassSelector Combinator ClassSelector Block Declaration Value Function"
+	want := "StyleSheet Atrule AtrulePrelude MediaQueryList MediaQuery Condition Feature Dimension Block Rule SelectorList Selector ClassSelector PseudoClassSelector SelectorList Selector ClassSelector Combinator ClassSelector Block Declaration Value Function"
 	if got := strings.Join(types, " "); got != want {
 		t.Errorf("walk order\n got %s\nwant %s", got, want)
 	}

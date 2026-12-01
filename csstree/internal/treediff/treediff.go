@@ -6,30 +6,23 @@ import (
 	"encoding/json"
 	"fmt"
 	"sort"
-	"strings"
 )
 
-// Result lists the differences of a comparison and counts the at-rule
-// preludes that package csstree does not convert, which are compared only
-// by their start.
+// Result lists the differences of a comparison.
 type Result struct {
-	Diffs              []string
-	UnconvertedPrelude int
+	Diffs []string
 }
 
 // Compare compares two JSON values decoded into any.
 func Compare(want, got any) Result {
 	d := &differ{}
 	d.compare("", want, got)
-	return Result{Diffs: d.diffs, UnconvertedPrelude: d.unconvertedPrelude}
+	return Result{Diffs: d.diffs}
 }
 
 type differ struct {
-	diffs              []string
-	unconvertedPrelude int
+	diffs []string
 }
-
-var unconverted = map[string]bool{"media": true, "container": true, "layer": true, "nest": true}
 
 func (d *differ) compare(path string, want, got any) {
 	switch w := want.(type) {
@@ -38,21 +31,6 @@ func (d *differ) compare(path string, want, got any) {
 		if !ok {
 			d.diffs = append(d.diffs, fmt.Sprintf("%s: want object, got %s", path, short(got)))
 			return
-		}
-		if w["type"] == "Atrule" && g["type"] == "Atrule" {
-			name, _ := w["name"].(string)
-			wp, _ := w["prelude"].(map[string]any)
-			gp, _ := g["prelude"].(map[string]any)
-			if unconverted[strings.ToLower(name)] || strings.EqualFold(name, "import") && hasMediaQueryList(wp) {
-				if wp != nil && gp != nil && wp["type"] == "AtrulePrelude" && gp["type"] == "Raw" {
-					d.unconvertedPrelude++
-					wl, _ := wp["loc"].(map[string]any)
-					gl, _ := gp["loc"].(map[string]any)
-					d.compare(path+".prelude.loc.start", wl["start"], gl["start"])
-					w = without(w, "prelude")
-					g = without(g, "prelude")
-				}
-			}
 		}
 		keys := map[string]bool{}
 		for k := range w {
@@ -95,26 +73,6 @@ func (d *differ) compare(path string, want, got any) {
 			d.diffs = append(d.diffs, fmt.Sprintf("%s: want %s, got %s", path, short(want), short(got)))
 		}
 	}
-}
-
-func hasMediaQueryList(prelude map[string]any) bool {
-	children, _ := prelude["children"].([]any)
-	for _, c := range children {
-		if m, ok := c.(map[string]any); ok && m["type"] == "MediaQueryList" {
-			return true
-		}
-	}
-	return false
-}
-
-func without(m map[string]any, key string) map[string]any {
-	c := map[string]any{}
-	for k, v := range m {
-		if k != key {
-			c[k] = v
-		}
-	}
-	return c
 }
 
 func short(v any) string {

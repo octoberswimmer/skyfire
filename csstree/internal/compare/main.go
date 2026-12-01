@@ -7,12 +7,9 @@
 //
 // For each file, the reference is read from DIR/<path relative to root>.json.
 // The Go output, {"ast": ..., "comments": [...]}, is compared with the
-// reference as JSON values (property order and string escapes aside). The
-// preludes of @media, @container, @layer, @nest and of @import with media
-// queries, which package csstree does not convert, are compared only by
-// their start and counted. For a file
-// that differs, the tool prints the first differing JSON paths; a summary
-// counts the files by result.
+// reference as JSON values (property order and string escapes aside). For a
+// file that differs, the tool prints the first differing JSON paths; a
+// summary counts the files by result.
 package main
 
 import (
@@ -142,7 +139,6 @@ func main() {
 	}
 
 	counts := map[string]int{}
-	prelude := 0
 	for _, file := range files {
 		abs, _ := filepath.Abs(filepath.Join(*root, file))
 		if filepath.IsAbs(file) {
@@ -179,7 +175,6 @@ func main() {
 		var got any
 		_ = json.Unmarshal(gotJSON, &got)
 		d := treediff.Compare(want, got)
-		prelude += d.UnconvertedPrelude
 		if len(d.Diffs) == 0 {
 			counts["identical"]++
 			continue
@@ -201,5 +196,4 @@ func main() {
 	for _, k := range keys {
 		fmt.Printf("%s: %d\n", k, counts[k])
 	}
-	fmt.Printf("unconverted at-rule preludes compared by location: %d\n", prelude)
 }

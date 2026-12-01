@@ -1,0 +1,82 @@
+@media screen, print { .a { color: red } }
+@media not screen and (color), only print and (max-width: 600px) { .a { color: red } }
+@media NOT Screen AND (Width: 10PX) { .a { color: red } }
+@media (min-width: 600px) and (max-width: 900px) { .a { color: red } }
+@media (400px <= width <= 700px) { .a { color: red } }
+@media (width >= 600px) { .a { color: red } }
+@media (10px<width) { .a { color: red } }
+@media (width > 10px < 20px) { .a { color: red } }
+@media (16/9 < aspect-ratio) { .a { color: red } }
+@media (width = 600px) { .a { color: red } }
+@media (width: 600px) and (height = 1px) { .a { color: red } }
+@media (aspect-ratio: 16/9), (aspect-ratio: 16 / 9) { .a { color: red } }
+@media (min-aspect-ratio: calc(16) / 9), (min-aspect-ratio: calc(16 / 9)) { .a { color: red } }
+@media (width: calc(100px + 1em)) and (height: var(--h)) { .a { color: red } }
+@media (color) { .a { color: red } }
+@media (hover: hover) and (pointer: fine) { .a { color: red } }
+@media screen and (-webkit-min-device-pixel-ratio: 2), (min-resolution: 192dpi) { .a { color: red } }
+@media not all and (monochrome) { .a { color: red } }
+@media ((min-width: 1px) or (max-width: 2px)) { .a { color: red } }
+@media not (color) { .a { color: red } }
+@media (not (color)) and ((hover) or (pointer)) { .a { color: red } }
+@media dark (&:is(.dark *)) { .a { color: red } }
+@media (min-width: 600px) and foo bar { .a { color: red } }
+@media foo(bar) { .a { color: red } }
+@media screen and foo(bar) { .a { color: red } }
+@media (unknown) and (--custom-mq) { .a { color: red } }
+@media screen and { .a { color: red } }
+@media screen and, print { .a { color: red } }
+@media 1px { .a { color: red } }
+@media screen, , print { .a { color: red } }
+@media screen, { .a { color: red } }
+@media (width:) { .a { color: red } }
+@media (width: "x") { .a { color: red } }
+@media (width: 1px 2px) { .a { color: red } }
+@media (width: #fff) { .a { color: red } }
+@media (min-width: 1px)/* c */and/* d */(max-width: 2px) { .a { color: red } }
+@media /* c */ screen /* d */ { .a { color: red } }
+@media only screen and (min-width: 1px) and (max-width: 2px), print and (orientation: landscape) { .a { color: red } }
+@media print and (min-resolution: 2dppx) and (max-width: 50em) { .a { color: red } }
+@media (min-width: $var) { .a { color: red } }
+@media (width > calc(1px) / 2) { .a { color: red } }
+@media (1 / 2 < aspect-ratio < 3 / 4) { .a { color: red } }
+@media (aspect-ratio: 1 / calc(2)) { .a { color: red } }
+@media (width: 1 !) { .a { color: red } }
+@media (width) and (height), (color) or (hover) { .a { color: red } }
+@media (min-width: 1px) and (max-width: 2px) and not (color) { .a { color: red } }
+@media screen and (min-width: 1px) { @media (max-width: 2px) { .a { color: red } } }
+@media (prefers-color-scheme: dark) { :root { --x: 1 } }
+.b { @media (min-width: 1px) { color: red } & .c { color: blue } }
+@container sidebar (min-width: 400px) { .a { color: red } }
+@container (min-width: 400px) and (max-width: 800px) { .a { color: red } }
+@container style(--responsive: true) { .a { color: red } }
+@container card style(color: red) and (inline-size > 30em) { .a { color: red } }
+@container NONE (width > 1px) { .a { color: red } }
+@container not (width < 1px) { .a { color: red } }
+@container card scroll-state(stuck: top) { .a { color: red } }
+@container card { .a { color: red } }
+@container (orientation: portrait) or (width >= 1px) { .a { color: red } }
+@container style(--x) { .a { color: red } }
+@container card (width: 1px), (height: 2px) { .a { color: red } }
+@container 1px { .a { color: red } }
+@layer a;
+@layer a.b.c, d;
+@layer a . b;
+@layer a b;
+@layer 1;
+@layer a, ;
+@layer a /* c */ , /* d */ b { .a { color: red } }
+@layer;
+@layer { .a { color: red } }
+@nest .a & { color: red }
+@nest & > .b, .c & { color: red }
+@nest 1px { color: red }
+@import url(x.css) screen;
+@import "x.css" layer(a) supports(display: grid) screen and (orientation: landscape), print;
+@import "x.css" (min-width: 1px);
+@import "x.css" layer;
+@import "x.css" not screen;
+@import "x.css" screen 1px;
+@import url("x.css") layer(a.b) (min-width: 1px) and (max-width: 2px);
+@import "x.css" foo(bar);
+@supports (display: grid) and (not (display: inline-grid)) { .a { color: red } }

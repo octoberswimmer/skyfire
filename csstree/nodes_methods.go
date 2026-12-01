@@ -146,6 +146,15 @@ func (n *FeatureFunction) Prop(name string) (any, bool) { return prop(n, name) }
 // EachChild calls f for each child node.
 func (n *FeatureFunction) EachChild(f func(Node)) { eachChild(n, f) }
 
+// Type returns "FeatureRange".
+func (n *FeatureRange) Type() string { return "FeatureRange" }
+
+// Prop returns a property of the node.
+func (n *FeatureRange) Prop(name string) (any, bool) { return prop(n, name) }
+
+// EachChild calls f for each child node.
+func (n *FeatureRange) EachChild(f func(Node)) { eachChild(n, f) }
+
 // Type returns "Function".
 func (n *Function) Type() string { return "Function" }
 
@@ -298,6 +307,15 @@ func (n *PseudoElementSelector) Prop(name string) (any, bool) { return prop(n, n
 
 // EachChild calls f for each child node.
 func (n *PseudoElementSelector) EachChild(f func(Node)) { eachChild(n, f) }
+
+// Type returns "Ratio".
+func (n *Ratio) Type() string { return "Ratio" }
+
+// Prop returns a property of the node.
+func (n *Ratio) Prop(name string) (any, bool) { return prop(n, name) }
+
+// EachChild calls f for each child node.
+func (n *Ratio) EachChild(f func(Node)) { eachChild(n, f) }
 
 // Type returns "Raw".
 func (n *Raw) Type() string { return "Raw" }
@@ -465,6 +483,9 @@ func (n *Feature) MarshalJSON() ([]byte, error) { return marshalNode(n) }
 func (n *FeatureFunction) MarshalJSON() ([]byte, error) { return marshalNode(n) }
 
 // MarshalJSON writes the node as CSSTree's toPlainObject gives it.
+func (n *FeatureRange) MarshalJSON() ([]byte, error) { return marshalNode(n) }
+
+// MarshalJSON writes the node as CSSTree's toPlainObject gives it.
 func (n *Function) MarshalJSON() ([]byte, error) { return marshalNode(n) }
 
 // MarshalJSON writes the node as CSSTree's toPlainObject gives it.
@@ -514,6 +535,9 @@ func (n *PseudoClassSelector) MarshalJSON() ([]byte, error) { return marshalNode
 
 // MarshalJSON writes the node as CSSTree's toPlainObject gives it.
 func (n *PseudoElementSelector) MarshalJSON() ([]byte, error) { return marshalNode(n) }
+
+// MarshalJSON writes the node as CSSTree's toPlainObject gives it.
+func (n *Ratio) MarshalJSON() ([]byte, error) { return marshalNode(n) }
 
 // MarshalJSON writes the node as CSSTree's toPlainObject gives it.
 func (n *Raw) MarshalJSON() ([]byte, error) { return marshalNode(n) }
