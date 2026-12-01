@@ -178,14 +178,22 @@ ast.Walk(program, func(n ast.Node) bool {
   - In any code: duplicate parameters of arrow functions, methods and
     functions with non-simple parameters, `"use strict"` in a function
     with non-simple parameters, legacy octal escape sequences in untagged
-    templates, invalid assignment targets, `break` and `continue` without a
+    templates, invalid assignment targets (including an assignment such as
+    `a = 0` as the target of a `for`-`in` or `for`-`of` loop, a rest
+    element with a default value, as in `[...x = 1] = y`, and a rest
+    element followed by a comma in an array or object assignment pattern,
+    as in `({...a, b} = c)`, and a parenthesized assignment as an element
+    or property value of an assignment pattern, as in `[(x = 1)] = y`),
+    a setter with a rest parameter, `break` and `continue` without a
     target, duplicate labels, `new.target` outside functions, optional
     chains in `new` expressions, undeclared private names, `arguments` in
     class field initializers and static blocks, duplicate `__proto__`
     properties, and `var` declarations that conflict with a `let`, `const`,
     `class` or block-level function declaration of an enclosing block, with
     a `let` or `const` declaration in a `for` loop head or with a
-    destructured `catch` parameter.
+    destructured `catch` parameter, and `let`, `const`, `class` and
+    function declarations in the body of a `catch` clause that declare a
+    name of its parameter.
   - In modules: `await` as a name, duplicate exported names, exports of
     undeclared names, and top-level function declarations that conflict
     with other function or `var` declarations.
@@ -221,11 +229,15 @@ ast.Walk(program, func(n ast.Node) bool {
   invalid targets in `for`-`in` and `for`-`of`; empty type parameter and
   type argument lists) and TypeScript parse diagnostics such as a function
   type in a union without parentheses, a private name in an optional
-  chain, an instantiation expression followed by a property access and an
-  optional `this` parameter, a private name as an operand other than the
-  left side of `in`, `new import.meta` and `let` at the start of a
-  `for`-`in` left side. Since typescript-estree 8.68 it also reports
-  `import.` followed by a name other than `meta` or `defer` (including
+  chain, an instantiation expression followed by a property access, a
+  `this` parameter that is optional or has an initializer (in functions,
+  methods, signatures and function types), `this` as a rest parameter or
+  in a pattern of an arrow function's parameters, `?` after the name of
+  an accessor, a pattern as the argument of an object rest element of
+  arrow function parameters (`({...{a}}) => 1`), a private name as an
+  operand other than the left side of `in`, `new import.meta` and `let` at
+  the start of a `for`-`in` left side. Since typescript-estree 8.68 it also
+  reports `import.` followed by a name other than `meta` or `defer` (including
   `import.source(...)`), `import.defer` that is not called, deferred
   default and named imports, and a definite assignment assertion on an
   abstract property, on a property without a type annotation or on a
@@ -237,10 +249,25 @@ ast.Walk(program, func(n ast.Node) bool {
   declarations in single-statement positions, `using` in switch cases and
   `await using` outside async functions, `await` and `yield` followed by
   an operand in any function and in parameters, `await`, `yield`, `let`,
-  `eval` and `arguments` as names, `this` and rest parameters that are not
-  last, have a trailing comma or an initializer (which typescript-estree
-  leaves out), `{a = 1}` outside patterns, `??` mixed with `||` and `&&`
-  (with the precedence of `||`), any name after `new.`,
+  `eval` and `arguments` as names, `this` as the name of an arrow function
+  parameter, `this` and rest parameters that are not last, have a trailing
+  comma or an initializer (which typescript-estree leaves out), rest
+  elements of binding patterns that are not last or have an initializer
+  (an object rest element `...a = 1` has the initializer in the
+  RestElement's `value`, as an AssignmentPattern; an array rest element
+  `...a = 1` is an AssignmentPattern that starts at `...`), `...a: b` in
+  an object binding pattern and in an object of arrow function parameters,
+  as in `({...a: T}) => 1` (a RestElement whose argument is `a`; in an
+  object literal or assignment pattern it is rejected with TypeScript's
+  "',' expected."), private names as the keys of object literal
+  properties and methods and of object binding and assignment pattern
+  properties (`{ #a: 1, get #b() {} }`, `let { #c: d } = e`),
+  parenthesized assignments in assignment patterns, as in
+  `[(a = 1)] = b` (kept as AssignmentExpression nodes), `?` and `!` after
+  the name of an object literal method (`{ m?() {} }` has
+  `optional: true`; the `!` is not in the tree), `{a = 1}`
+  outside patterns, `??` mixed with `||` and `&&` (with the precedence of
+  `||`), any name after `new.`,
   `super` anywhere, `delete` of a private name, private names as
   expressions, two constructors, getter, setter and generator
   constructors, accessors with any number of parameters, static

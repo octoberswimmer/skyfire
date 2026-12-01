@@ -1951,6 +1951,11 @@ type deferredErrors struct {
 	invalidExprAfterQuestion logger.Range
 	arraySpreadFeature       logger.Range
 
+	// The ":" of "...a: b" in an object literal, which the
+	// typescript-estree flavor accepts only in arrow function parameters,
+	// as TypeScript does
+	invalidRestColon logger.Range
+
 	// These errors are for arrow functions
 	invalidParens []logger.Range
 }
@@ -1964,6 +1969,9 @@ func (from *deferredErrors) mergeInto(to *deferredErrors) {
 	}
 	if from.arraySpreadFeature.Len > 0 {
 		to.arraySpreadFeature = from.arraySpreadFeature
+	}
+	if from.invalidRestColon.Len > 0 && to.invalidRestColon.Len == 0 {
+		to.invalidRestColon = from.invalidRestColon
 	}
 	if len(from.invalidParens) > 0 {
 		if len(to.invalidParens) > 0 {
@@ -1989,6 +1997,26 @@ func (p *parser) logExprErrors(errors *deferredErrors) {
 	if errors.arraySpreadFeature.Len > 0 {
 		p.markSyntaxFeature(compat.ArraySpread, errors.arraySpreadFeature)
 	}
+
+	if errors.invalidRestColon.Len > 0 {
+		p.log.AddError(&p.tracker, errors.invalidRestColon, "',' expected.")
+	}
+}
+
+// estKeepRestColonError keeps the error for "...a: b" in an object of an
+// assignment pattern for the enclosing expression, which may turn out to be
+// the parameters of an arrow function, or reports it when there is none.
+func (p *parser) estKeepRestColonError(self *deferredErrors, errors *deferredErrors) {
+	if self.invalidRestColon.Len == 0 {
+		return
+	}
+	if errors != nil {
+		if errors.invalidRestColon.Len == 0 {
+			errors.invalidRestColon = self.invalidRestColon
+		}
+		return
+	}
+	p.log.AddError(&p.tracker, self.invalidRestColon, "',' expected.")
 }
 
 func (p *parser) logDeferredArrowArgErrors(errors *deferredErrors) {
@@ -2237,7 +2265,9 @@ func (p *parser) parseProperty(startLoc logger.Loc, kind js_ast.PropertyKind, op
 		// ESTree mode does too
 		if p.options.ts.Parse && p.options.ts.Config.ExperimentalDecorators == config.True && len(opts.decorators) > 0 && p.est == nil {
 			p.log.AddError(&p.tracker, p.lexer.Range(), "TypeScript experimental decorators cannot be used on private identifiers")
-		} else if !opts.isClass {
+		} else if !opts.isClass && !p.estTSFlavor() {
+			// TypeScript parses a private name as the key of an object
+			// literal property and reports it in its checker
 			p.lexer.Expected(js_lexer.TIdentifier)
 		} else if opts.tsDeclareRange.Len != 0 && !p.estTSFlavor() {
 			p.log.AddError(&p.tracker, opts.tsDeclareRange, "\"declare\" cannot be used with a private identifier")
@@ -2494,7 +2524,7 @@ func (p *parser) parseProperty(startLoc logger.Loc, kind js_ast.PropertyKind, op
 		// Parse a shorthand property
 		if !opts.isClass && kind == js_ast.PropertyField && p.lexer.Token != js_lexer.TColon &&
 			p.lexer.Token != js_lexer.TOpenParen && p.lexer.Token != js_lexer.TLessThan &&
-			js_lexer.Keywords[name.String] == js_lexer.T(0) {
+			js_lexer.Keywords[name.String] == js_lexer.T(0) && !p.estMethodMarker() {
 
 			// Forbid invalid identifiers
 			if (p.fnOrArrowDataParse.await != allowIdent && name.String == "await") ||
@@ -2545,10 +2575,18 @@ func (p *parser) parseProperty(startLoc logger.Loc, kind js_ast.PropertyKind, op
 			if p.lexer.Token == js_lexer.TQuestion {
 				// "class X { foo?: number }"
 				// "class X { foo?(): number }"
+				if (kind == js_ast.PropertyGetter || kind == js_ast.PropertySetter) && p.estTSFlavor() {
+					// TypeScript parses no "?" after the name of an accessor
+					p.lexer.Expected(js_lexer.TOpenParen)
+				}
 				p.lexer.Next()
 				if estInfo != nil {
 					estInfo.optional = true
 				}
+			} else if !opts.isClass && kind != js_ast.PropertyGetter && kind != js_ast.PropertySetter && p.estMethodMarker() {
+				// "const x = { foo!() {} }", which TypeScript parses without
+				// keeping the "!" and reports in its checker
+				p.lexer.Next()
 			} else if p.lexer.Token == js_lexer.TExclamation && !p.lexer.HasNewlineBefore &&
 				(kind == js_ast.PropertyField || kind == js_ast.PropertyAutoAccessor) {
 				// "class X { foo!: number }"
@@ -2860,10 +2898,29 @@ func (p *parser) parsePropertyBinding() js_ast.PropertyBinding {
 		p.lexer.Next()
 		value := js_ast.Binding{Loc: p.saveExprCommentsHere(), Data: &js_ast.BIdentifier{Ref: p.storeNameInRef(p.lexer.Identifier)}}
 		p.lexer.Expect(js_lexer.TIdentifier)
+		var key js_ast.Expr
+		if p.lexer.Token == js_lexer.TColon && p.estTSFlavor() {
+			// TypeScript parses "...a: b" as a rest element with the property
+			// name "a" and the target "b", and reports it in its checker.
+			// typescript-estree gives the name as the argument; the key holds
+			// it, and the value is the target.
+			key = js_ast.Expr{Loc: value.Loc, Data: &js_ast.EString{}}
+			p.lexer.Next()
+			value = p.parseBinding(parseBindingOpts{})
+		}
+		var defaultValueOrNil js_ast.Expr
+		if p.lexer.Token == js_lexer.TEquals && p.estTSFlavor() {
+			// TypeScript parses an initializer after a rest element and
+			// reports it in its checker
+			p.lexer.Next()
+			defaultValueOrNil = p.parseExpr(js_ast.LComma)
+		}
 		return js_ast.PropertyBinding{
-			Loc:      loc,
-			IsSpread: true,
-			Value:    value,
+			Loc:               loc,
+			IsSpread:          true,
+			Key:               key,
+			Value:             value,
+			DefaultValueOrNil: defaultValueOrNil,
 		}
 
 	case js_lexer.TNumericLiteral:
@@ -2885,6 +2942,15 @@ func (p *parser) parsePropertyBinding() js_ast.PropertyBinding {
 		key = p.parseExpr(js_ast.LComma)
 		closeBracketLoc = p.saveExprCommentsHere()
 		p.lexer.Expect(js_lexer.TCloseBracket)
+
+	case js_lexer.TPrivateIdentifier:
+		if !p.estTSFlavor() {
+			p.lexer.Expected(js_lexer.TIdentifier)
+		}
+		// TypeScript parses a private name as the key of a binding
+		// property and reports it in its checker
+		key = js_ast.Expr{Loc: p.lexer.Loc(), Data: &js_ast.EPrivateIdentifier{Ref: p.storeNameInRef(p.lexer.Identifier)}}
+		p.lexer.Next()
 
 	default:
 		name := p.lexer.Identifier
@@ -3328,7 +3394,7 @@ func (p *parser) parseParenExpr(loc logger.Loc, level js_ast.L, opts parenExprOp
 				if spread, ok := item.Data.(*js_ast.ESpread); ok {
 					target = spread.Value
 				}
-				info := p.estExprTS(target.Data)
+				info := p.estExprTS(target)
 				info.typeAnnotation = p.tsTypeAnnotation()
 				info.end = p.estPrevEnd()
 			} else {
@@ -3390,8 +3456,18 @@ func (p *parser) parseParenExpr(loc logger.Loc, level js_ast.L, opts parenExprOp
 				item = spread.Value
 				isSpread = true
 			}
-			binding, initializerOrNil, log := p.convertExprToBindingAndInitializer(item, invalidLog, isSpread)
-			invalidLog = log
+			var binding js_ast.Binding
+			var initializerOrNil js_ast.Expr
+			if _, ok := item.Data.(*js_ast.EThis); ok && !isSpread && p.estTSFlavor() {
+				// TypeScript parses "this" as the name of an arrow function
+				// parameter and reports it in its checker, but not as a rest
+				// parameter, in a pattern or with an initializer
+				ref := p.storeNameInRef(js_lexer.MaybeSubstring{String: "this"})
+				binding = js_ast.Binding{Loc: item.Loc, Data: &js_ast.BIdentifier{Ref: ref}}
+				p.estCopyExprToBinding(item, binding)
+			} else {
+				binding, initializerOrNil, invalidLog = p.convertExprToBindingAndInitializer(item, invalidLog, isSpread)
+			}
 			if isSpread && p.estTSFlavor() {
 				p.estMarkRestParam(binding)
 			}
@@ -3534,6 +3610,10 @@ func (p *parser) convertExprToBindingAndInitializer(
 	if initializerOrNil.Data != nil {
 		equalsRange := p.source.RangeOfOperatorBefore(initializerOrNil.Loc, "=")
 		if isSpread && !p.estTSFlavor() {
+			if p.est != nil {
+				// espree and Babel report the target
+				equalsRange = logger.Range{Loc: expr.Loc}
+			}
 			p.log.AddError(&p.tracker, equalsRange, "A rest argument cannot have a default initializer")
 		} else {
 			invalidLog.syntaxFeatures = append(invalidLog.syntaxFeatures, syntaxFeature{
@@ -3565,49 +3645,50 @@ func (p *parser) convertExprToBindingImpl(expr js_ast.Expr, invalidLog invalidLo
 	case *js_ast.EIdentifier:
 		return js_ast.Binding{Loc: expr.Loc, Data: &js_ast.BIdentifier{Ref: e.Ref}}, invalidLog
 
-	case *js_ast.EThis:
-		if p.estTSFlavor() {
-			// TypeScript parses "this" as a parameter name of an arrow function
-			// and reports it in its checker
-			ref := p.storeNameInRef(js_lexer.MaybeSubstring{String: "this"})
-			return js_ast.Binding{Loc: expr.Loc, Data: &js_ast.BIdentifier{Ref: ref}}, invalidLog
-		}
-		invalidLog.invalidTokens = append(invalidLog.invalidTokens, logger.Range{Loc: expr.Loc})
-		return js_ast.Binding{}, invalidLog
-
 	case *js_ast.EArray:
-		if e.CommaAfterSpread.Start != 0 {
+		if e.CommaAfterSpread.Start != 0 && !p.estTSFlavor() {
 			invalidLog.invalidTokens = append(invalidLog.invalidTokens, logger.Range{Loc: e.CommaAfterSpread, Len: 1})
 		}
 		invalidLog.syntaxFeatures = append(invalidLog.syntaxFeatures,
 			syntaxFeature{feature: compat.Destructuring, token: p.source.RangeOfOperatorAfter(expr.Loc, "[")})
 		items := []js_ast.ArrayBinding{}
-		isSpread := false
+		hasSpread := false
 		for _, item := range e.Items {
+			itemLoc := item.Loc
+			isSpread := false
 			if i, ok := item.Data.(*js_ast.ESpread); ok {
 				isSpread = true
+				hasSpread = true
 				item = i.Value
+				if p.est == nil {
+					itemLoc = item.Loc
+				}
 				if _, ok := item.Data.(*js_ast.EIdentifier); !ok {
 					p.markSyntaxFeature(compat.NestedRestBinding, p.source.RangeOfOperatorAfter(item.Loc, "["))
 				}
 			}
 			binding, initializerOrNil, log := p.convertExprToBindingAndInitializer(item, invalidLog, isSpread)
 			invalidLog = log
+			if isSpread && p.estTSFlavor() {
+				p.estMarkRestElement(binding)
+			}
 			items = append(items, js_ast.ArrayBinding{
 				Binding:           binding,
 				DefaultValueOrNil: initializerOrNil,
-				Loc:               item.Loc,
+				// In ESTree mode a rest element starts at "...", as it does
+				// when parseBinding parses it
+				Loc: itemLoc,
 			})
 		}
 		return js_ast.Binding{Loc: expr.Loc, Data: &js_ast.BArray{
 			Items:           items,
-			HasSpread:       isSpread,
+			HasSpread:       hasSpread,
 			IsSingleLine:    e.IsSingleLine,
 			CloseBracketLoc: e.CloseBracketLoc,
 		}}, invalidLog
 
 	case *js_ast.EObject:
-		if e.CommaAfterSpread.Start != 0 {
+		if e.CommaAfterSpread.Start != 0 && !p.estTSFlavor() {
 			invalidLog.invalidTokens = append(invalidLog.invalidTokens, logger.Range{Loc: e.CommaAfterSpread, Len: 1})
 		}
 		invalidLog.syntaxFeatures = append(invalidLog.syntaxFeatures,
@@ -3618,7 +3699,19 @@ func (p *parser) convertExprToBindingImpl(expr js_ast.Expr, invalidLog invalidLo
 				invalidLog.invalidTokens = append(invalidLog.invalidTokens, js_lexer.RangeOfIdentifier(p.source, property.Key.Loc))
 				continue
 			}
-			binding, initializerOrNil, log := p.convertExprToBindingAndInitializer(property.ValueOrNil, invalidLog, false)
+			isSpread := property.Kind == js_ast.PropertySpread
+			if _, ok := property.ValueOrNil.Data.(*js_ast.EIdentifier); !ok && isSpread && property.Key.Data == nil && p.estTSFlavor() {
+				// The rest element of an object binding pattern is an
+				// identifier, with an initializer that TypeScript parses
+				target := property.ValueOrNil
+				if assign, ok := target.Data.(*js_ast.EBinary); ok && assign.Op == js_ast.BinOpAssign {
+					target = assign.Left
+				}
+				if _, ok := target.Data.(*js_ast.EIdentifier); !ok {
+					invalidLog.invalidTokens = append(invalidLog.invalidTokens, logger.Range{Loc: target.Loc})
+				}
+			}
+			binding, initializerOrNil, log := p.convertExprToBindingAndInitializer(property.ValueOrNil, invalidLog, isSpread)
 			invalidLog = log
 			if initializerOrNil.Data == nil {
 				initializerOrNil = property.InitializerOrNil
@@ -4115,7 +4208,10 @@ func (p *parser) parsePrefix(level js_ast.L, errors *deferredErrors, flags exprF
 		p.allowIn = oldAllowIn
 
 		if p.willNeedBindingPattern() {
-			// Is this a binding pattern?
+			// Is this a binding pattern? TypeScript parses "...a: b" in an
+			// object only in the parameters of an arrow function, where the
+			// pattern may have a default value
+			p.estKeepRestColonError(&selfErrors, errors)
 		} else if errors == nil {
 			// Is this an expression?
 			p.logExprErrors(&selfErrors)
@@ -4147,9 +4243,23 @@ func (p *parser) parsePrefix(level js_ast.L, errors *deferredErrors, flags exprF
 				dotLoc := p.saveExprCommentsHere()
 				p.lexer.Next()
 				value := p.parseExprOrBindings(js_ast.LComma, &selfErrors)
+				var key js_ast.Expr
+				if _, ok := value.Data.(*js_ast.EIdentifier); ok && p.lexer.Token == js_lexer.TColon && p.estTSFlavor() {
+					// "({...a: b}) => {}", which TypeScript parses as a rest
+					// element with the property name "a" and the target "b".
+					// As in a binding pattern (parsePropertyBinding), the key
+					// holds the name and the value is the target.
+					if selfErrors.invalidRestColon.Len == 0 {
+						selfErrors.invalidRestColon = p.lexer.Range()
+					}
+					key = js_ast.Expr{Loc: value.Loc, Data: &js_ast.EString{}}
+					p.lexer.Next()
+					value = p.parseExprOrBindings(js_ast.LComma, &selfErrors)
+				}
 				properties = append(properties, js_ast.Property{
 					Kind:       js_ast.PropertySpread,
 					Loc:        dotLoc,
+					Key:        key,
 					ValueOrNil: value,
 				})
 
@@ -4184,7 +4294,10 @@ func (p *parser) parsePrefix(level js_ast.L, errors *deferredErrors, flags exprF
 		p.allowIn = oldAllowIn
 
 		if p.willNeedBindingPattern() {
-			// Is this a binding pattern?
+			// Is this a binding pattern? TypeScript parses "...a: b" in an
+			// object only in the parameters of an arrow function, where the
+			// pattern may have a default value
+			p.estKeepRestColonError(&selfErrors, errors)
 		} else if errors == nil {
 			// Is this an expression?
 			p.logExprErrors(&selfErrors)
@@ -4843,7 +4956,7 @@ func (p *parser) parseSuffixImpl(left js_ast.Expr, level js_ast.L, errors *defer
 					p.lexer.Unexpected()
 				}
 				if p.est != nil {
-					info := p.estExprTS(left.Data)
+					info := p.estExprTS(left)
 					info.optional = true
 					info.end = p.estPrevEnd()
 				}
@@ -6542,9 +6655,11 @@ func (p *parser) parseBindingImpl(opts parseBindingOpts) js_ast.Binding {
 					Loc:     itemLoc,
 				})
 			} else {
+				isRest := false
 				if p.lexer.Token == js_lexer.TDotDotDot {
 					p.lexer.Next()
 					hasSpread = true
+					isRest = true
 
 					// This was a bug in the ES2015 spec that was fixed in ES2016
 					if p.lexer.Token != js_lexer.TIdentifier {
@@ -6554,9 +6669,14 @@ func (p *parser) parseBindingImpl(opts parseBindingOpts) js_ast.Binding {
 
 				p.saveExprCommentsHere()
 				binding := p.parseBinding(parseBindingOpts{})
+				if isRest && p.estTSFlavor() {
+					p.estMarkRestElement(binding)
+				}
 
+				// TypeScript parses an initializer after a rest element and
+				// reports it in its checker
 				var defaultValueOrNil js_ast.Expr
-				if !hasSpread && p.lexer.Token == js_lexer.TEquals {
+				if (!isRest || p.estTSFlavor()) && p.lexer.Token == js_lexer.TEquals {
 					p.lexer.Next()
 					defaultValueOrNil = p.parseExpr(js_ast.LComma)
 				}
@@ -6568,8 +6688,9 @@ func (p *parser) parseBindingImpl(opts parseBindingOpts) js_ast.Binding {
 				})
 
 				// Commas after spread elements are not allowed. TypeScript
-				// accepts a trailing comma and reports it in its checker.
-				if hasSpread && p.lexer.Token == js_lexer.TComma && !(p.estTSFlavor() && p.estCommaBefore(js_lexer.TCloseBracket)) {
+				// accepts a comma and more elements after a rest element and
+				// reports them in its checker.
+				if isRest && p.lexer.Token == js_lexer.TComma && !p.estTSFlavor() {
 					p.log.AddError(&p.tracker, p.lexer.Range(), "Unexpected \",\" after rest pattern")
 					panic(js_lexer.LexerPanic{})
 				}
@@ -6620,8 +6741,9 @@ func (p *parser) parseBindingImpl(opts parseBindingOpts) js_ast.Binding {
 			properties = append(properties, property)
 
 			// Commas after spread elements are not allowed. TypeScript accepts
-			// a trailing comma and reports it in its checker.
-			if property.IsSpread && p.lexer.Token == js_lexer.TComma && !(p.estTSFlavor() && p.estCommaBefore(js_lexer.TCloseBrace)) {
+			// a comma and more properties after a rest element and reports
+			// them in its checker.
+			if property.IsSpread && p.lexer.Token == js_lexer.TComma && !p.estTSFlavor() {
 				p.log.AddError(&p.tracker, p.lexer.Range(), "Unexpected \",\" after rest pattern")
 				panic(js_lexer.LexerPanic{})
 			}

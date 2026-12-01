@@ -616,6 +616,7 @@ var propInfo = map[string][]propMeta{
 		{name: "decorators", espree: false, nullable: false, undefinable: false, anyType: false, omitFalse: false},
 		{name: "optional", espree: false, nullable: false, undefinable: false, anyType: false, omitFalse: false},
 		{name: "typeAnnotation", espree: false, nullable: false, undefinable: true, anyType: false, omitFalse: false},
+		{name: "value", espree: false, nullable: false, undefinable: true, anyType: false, omitFalse: false},
 	},
 	"ReturnStatement": {
 		{name: "argument", espree: true, nullable: true, undefinable: false, anyType: false, omitFalse: false},
@@ -3435,6 +3436,7 @@ type RestElement struct {
 	Decorators     []Node `json:"decorators"`
 	Optional       bool   `json:"optional"`
 	TypeAnnotation Node   `json:"typeAnnotation"`
+	Value          Node   `json:"value"`
 }
 
 // Type returns "RestElement".
@@ -3466,6 +3468,8 @@ func (n *RestElement) Prop(name string) (any, bool) {
 		return n.Optional, true
 	case "typeAnnotation":
 		return n.TypeAnnotation, true
+	case "value":
+		return n.Value, true
 	}
 	return nil, false
 }

@@ -170,6 +170,7 @@ func (v *estValidator) tsChecks(n ast.Node) {
 		v.tsModifiers(n, tsMemberPropertySignature, nil, n.Key.GetRange()[0])
 	case *ast.TSMethodSignature:
 		v.tsModifiers(n, tsMemberMethodSignature, nil, n.Key.GetRange()[0])
+		v.thisParams(n.Params)
 	case *ast.TSIndexSignature:
 		if i := v.tokenIndex(n.Range[0]); i >= 0 && v.tokens[i].Value == "@" {
 			v.errorAtToken(v.tokens[i], "Decorators are not valid here.")
@@ -250,6 +251,16 @@ func (v *estValidator) tsChecks(n ast.Node) {
 		case !n.Declare && n.Generator:
 			v.error(n, "A function signature cannot be declared as a generator.")
 		}
+		v.thisParams(n.Params)
+	case *ast.ArrowFunctionExpression:
+		v.thisParams(n.Params)
+	case *ast.TSFunctionType:
+		v.thisParams(n.Params)
+	case *ast.TSConstructorType:
+		v.thisParams(n.Params)
+	case *ast.TSCallSignatureDeclaration:
+		v.thisParams(n.Params)
+	case *ast.TSConstructSignatureDeclaration:
 		v.thisParams(n.Params)
 	case *ast.VariableDeclaration:
 		v.tsVariableDeclaration(n)
@@ -456,15 +467,29 @@ func (v *estValidator) definiteProperty(n ast.Node, key ast.Node, definite bool,
 	}
 }
 
-// thisParams reports an optional "this" parameter, which TypeScript does
-// not parse.
+// thisParams reports an optional "this" parameter and a "this" parameter
+// with an initializer. TypeScript parses a "this" parameter as "this" and
+// an optional type annotation, so it expects a "," after them.
 func (v *estValidator) thisParams(params []ast.Node) {
-	if len(params) == 0 {
-		return
-	}
-	if id, ok := params[0].(*ast.Identifier); ok && id.Name == "this" && id.Optional {
-		if i := v.tokenIndex(id.Range[0]); i >= 0 && i+1 < len(v.tokens) {
-			v.errorAtToken(v.tokens[i+1], "',' expected.")
+	for _, param := range params {
+		id, ok := param.(*ast.Identifier)
+		if p, isAssign := param.(*ast.AssignmentPattern); isAssign {
+			id, ok = p.Left.(*ast.Identifier)
+		}
+		if !ok || id.Name != "this" {
+			continue
+		}
+		if id.Optional {
+			if i := v.tokenIndex(id.Range[0]); i >= 0 && i+1 < len(v.tokens) {
+				v.errorAtToken(v.tokens[i+1], "',' expected.")
+			}
+			return
+		}
+		if _, isAssign := param.(*ast.AssignmentPattern); isAssign {
+			if i := v.tokenIndexFrom(id.Range[1]); i < len(v.tokens) {
+				v.errorAtToken(v.tokens[i], "',' expected.")
+			}
+			return
 		}
 	}
 }

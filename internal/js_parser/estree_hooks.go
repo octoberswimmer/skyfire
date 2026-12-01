@@ -15,7 +15,7 @@ func (p *parser) estCopyExprToBinding(expr js_ast.Expr, binding js_ast.Binding) 
 			p.est.bindings[binding.Data] = r
 		}
 	}
-	if info, ok := p.est.exprTS[expr.Data]; ok {
+	if info := p.est.exprTSOf(expr); info != nil {
 		p.est.bindingTS[binding.Data] = info
 	}
 }
@@ -187,13 +187,31 @@ func (p *parser) estMarkRestParam(b js_ast.Binding) {
 	p.est.restParams[b.Data] = true
 }
 
-// estCommaBefore reports whether the current token, a comma, is followed by
-// the given token.
-func (p *parser) estCommaBefore(t js_lexer.T) bool {
+// estMarkRestElement records an array pattern element of the
+// typescript-estree flavor that is a rest element. TypeScript accepts
+// elements after it, so it need not be the last one.
+func (p *parser) estMarkRestElement(b js_ast.Binding) {
+	if b.Data == nil || b.Data == js_ast.BMissingShared {
+		return
+	}
+	if p.est.restElements == nil {
+		p.est.restElements = make(map[js_ast.B]bool)
+	}
+	p.est.restElements[b.Data] = true
+}
+
+// estMethodMarker reports whether the current token is a "?" or "!" after
+// the name of an object literal method, as in "{ m?() {} }" or
+// "{ m!<T>() {} }", which the typescript-estree flavor accepts as
+// TypeScript's parser does.
+func (p *parser) estMethodMarker() bool {
+	if !p.estTSFlavor() || (p.lexer.Token != js_lexer.TQuestion && p.lexer.Token != js_lexer.TExclamation) {
+		return false
+	}
 	old := p.lexer
 	defer func() { p.lexer = old }()
 	p.lexer.Next()
-	return p.lexer.Token == t
+	return p.lexer.Token == js_lexer.TOpenParen || p.lexer.Token == js_lexer.TLessThan
 }
 
 func (p *parser) estBabel() bool {

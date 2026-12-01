@@ -241,6 +241,9 @@ func (c *estConv) exprRange(e js_ast.Expr) estRange {
 
 func (c *estConv) outerRange(e js_ast.Expr) estRange {
 	if isZeroSizeExpr(e.Data) {
+		if r, ok := c.est.zeroSizeParens(e); ok {
+			return r
+		}
 		return c.exprRange(e)
 	}
 	if r, ok := c.est.parens[e.Data]; ok {
@@ -251,7 +254,8 @@ func (c *estConv) outerRange(e js_ast.Expr) estRange {
 
 func (c *estConv) isParenthesized(e js_ast.Expr) bool {
 	if isZeroSizeExpr(e.Data) {
-		return false
+		_, ok := c.est.zeroSizeParens(e)
+		return ok
 	}
 	_, ok := c.est.parens[e.Data]
 	return ok
@@ -1258,6 +1262,11 @@ func (c *estConv) pattern(e js_ast.Expr) ast.Node {
 			// in a pattern as an expression; TypeScript reports it in its
 			// checker
 			return c.expr(e)
+		case *js_ast.EBinary:
+			// The same for a parenthesized assignment, as in "[(a = 1)] = b"
+			if d := e.Data.(*js_ast.EBinary); d.Op == js_ast.BinOpAssign {
+				return c.expr(e)
+			}
 		}
 	}
 	r := c.exprRange(e)
@@ -1329,6 +1338,9 @@ func (c *estConv) objectProperty(prop js_ast.Property, isPattern bool) ast.Node 
 	}
 	if prop.Flags.Has(js_ast.PropertyWasShorthand) {
 		n.Shorthand = true
+	}
+	if info := c.est.props[prop.Loc]; info != nil && info.optional {
+		n.Optional = true
 	}
 	switch {
 	case prop.Kind.IsMethodDefinition():
@@ -1464,8 +1476,21 @@ func (c *estConv) binding(b js_ast.Binding) ast.Node {
 			}
 			value := c.binding(item.Binding)
 			br := c.bindingRange(item.Binding)
-			if d.HasSpread && i == len(d.Items)-1 {
+			isRest := d.HasSpread && i == len(d.Items)-1
+			if c.ts {
+				// The typescript-estree flavor records each rest element,
+				// which need not be last
+				isRest = c.est.restElements[item.Binding.Data]
+			}
+			if isRest {
 				start := item.Loc.Start
+				if item.DefaultValueOrNil.Data != nil {
+					// typescript-estree gives a rest element with an
+					// initializer as an AssignmentPattern that starts at "..."
+					ap := &ast.AssignmentPattern{Left: value, Right: c.expr(item.DefaultValueOrNil)}
+					n.Elements = append(n.Elements, c.set(ap, start, c.outerRange(item.DefaultValueOrNil).end))
+					continue
+				}
 				rest := &ast.RestElement{Argument: value}
 				n.Elements = append(n.Elements, c.set(rest, start, br.end))
 				continue
@@ -1487,7 +1512,20 @@ func (c *estConv) binding(b js_ast.Binding) ast.Node {
 			vr := c.bindingRange(prop.Value)
 			if prop.IsSpread {
 				rest := &ast.RestElement{Argument: value}
-				n.Properties = append(n.Properties, c.set(rest, prop.Loc.Start, vr.end))
+				end := vr.end
+				if prop.Key.Data != nil {
+					// "...a: b" in the typescript-estree flavor, whose
+					// argument is the name "a"
+					rest.Argument = c.identifier(prop.Key.Loc.Start)
+				}
+				if prop.DefaultValueOrNil.Data != nil {
+					// typescript-estree keeps the initializer of "...a = 1"
+					// in the rest element's value
+					end = c.outerRange(prop.DefaultValueOrNil).end
+					ap := &ast.AssignmentPattern{Left: c.binding(prop.Value), Right: c.expr(prop.DefaultValueOrNil)}
+					rest.Value = c.set(ap, vr.start, end)
+				}
+				n.Properties = append(n.Properties, c.set(rest, prop.Loc.Start, end))
 				continue
 			}
 			end := vr.end
@@ -1541,6 +1579,26 @@ func (c *estConv) param(arg js_ast.Arg, isRest bool) ast.Node {
 			idStart := c.est.byteStart(id)
 			c.set(id, idStart, idStart+int32(len(id.Name)))
 			rest.Optional = true
+		}
+		var patternOptional *bool
+		switch v := value.(type) {
+		case *ast.ArrayPattern:
+			patternOptional = &v.Optional
+		case *ast.ObjectPattern:
+			patternOptional = &v.Optional
+		}
+		if patternOptional != nil && (*patternOptional || c.est.byteEnd(value) > br.end) {
+			// typescript-estree puts the "?" and the type annotation of
+			// "...[a]?: T" on the rest element, and the pattern ends at its
+			// closing bracket
+			if *patternOptional {
+				if patternEnd := c.est.byteEnd(value); patternEnd > end {
+					end = patternEnd
+				}
+				*patternOptional = false
+				rest.Optional = true
+			}
+			c.setR(value, br)
 		}
 		c.moveTypeAnnotationToRest(rest, value)
 		if rest.TypeAnnotation != nil {

@@ -204,13 +204,13 @@ func (v *estValidator) pattern(n ast.Node, ctx estValidationCtx, mode estPattern
 		for i, e := range n.Elements {
 			if rest, ok := e.(*ast.RestElement); ok {
 				if i+1 < len(n.Elements) || v.tokenAfter(rest) == "," {
-					if i := v.tokenIndexAfter(rest); !v.babel && i >= 0 {
-						// espree reports the comma after the rest element
-						v.errorAt(v.est.fromOffset16(v.tokens[i].Range[0]), "Invalid assignment target")
-					} else {
-						v.error(rest, "Invalid assignment target")
-					}
+					v.restFollowedByComma(rest, i+1 == len(n.Elements))
 				}
+				if _, ok := rest.Argument.(*ast.AssignmentPattern); ok {
+					v.assignmentInPattern(rest.Argument)
+				}
+			} else if _, ok := e.(*ast.AssignmentPattern); ok && v.parenthesized(e) {
+				v.assignmentInPattern(e)
 			}
 			v.pattern(e, ctx, mode, bound)
 		}
@@ -218,15 +218,23 @@ func (v *estValidator) pattern(n ast.Node, ctx estValidationCtx, mode estPattern
 		if mode == estPatternAssign && v.parenthesized(n) {
 			v.parenthesizedPattern(n)
 		}
-		for _, prop := range n.Properties {
+		for i, prop := range n.Properties {
 			switch prop := prop.(type) {
 			case *ast.Property:
 				v.propertyKey(prop.Key, prop.Computed, ctx)
+				if _, ok := prop.Value.(*ast.AssignmentPattern); ok && v.parenthesized(prop.Value) {
+					v.assignmentInPattern(prop.Value)
+				}
 				v.pattern(prop.Value, ctx, mode, bound)
 			case *ast.RestElement:
+				if i+1 < len(n.Properties) || v.tokenAfter(prop) == "," {
+					v.restFollowedByComma(prop, i+1 == len(n.Properties))
+				}
 				// The rest element of an object pattern takes a simple target
 				switch prop.Argument.(type) {
 				case *ast.Identifier, *ast.MemberExpression:
+				case *ast.AssignmentPattern:
+					v.assignmentInPattern(prop.Argument)
 				default:
 					v.error(prop.Argument, "Invalid assignment target")
 				}
@@ -251,6 +259,37 @@ func (v *estValidator) pattern(n ast.Node, ctx estValidationCtx, mode estPattern
 	}
 }
 
+// restFollowedByComma reports a rest element of an assignment pattern that
+// is followed by a comma. espree reports the comma; Babel reports the rest
+// element, or the comma when the rest element is the last element.
+func (v *estValidator) restFollowedByComma(rest ast.Node, last bool) {
+	if i := v.tokenIndexAfter(rest); i >= 0 && (!v.babel || last) {
+		v.errorAt(v.est.fromOffset16(v.tokens[i].Range[0]), "Invalid assignment target")
+		return
+	}
+	v.error(rest, "Invalid assignment target")
+}
+
+// assignmentInPattern reports the default value of a rest element in an
+// array assignment pattern, as in "[...x = 1] = y", and a parenthesized
+// assignment as an element or property value of an assignment pattern, as
+// in "[(x = 1)] = y". espree reports the opening parenthesis of a
+// parenthesized "(x = 1)" and Babel the target.
+func (v *estValidator) assignmentInPattern(arg ast.Node) {
+	if !v.babel && v.parenthesized(arg) {
+		// espree reports the outermost of the parentheses
+		open, close := v.tokenIndex(arg.GetRange()[0])-1, v.tokenIndexAfter(arg)
+		for open > 0 && close+1 < len(v.tokens) && v.tokens[open-1].Value == "(" && v.tokens[close+1].Value == ")" &&
+			v.tokens[open-1].Type == "Punctuator" && v.tokens[close+1].Type == "Punctuator" {
+			open--
+			close++
+		}
+		v.errorAt(v.est.fromOffset16(v.tokens[open].Range[0]), "Invalid assignment target")
+		return
+	}
+	v.error(arg, "Invalid assignment target")
+}
+
 // parenthesizedPattern reports an object or array pattern in parentheses.
 // espree reports the opening parenthesis and Babel the pattern.
 func (v *estValidator) parenthesizedPattern(n ast.Node) {
@@ -259,6 +298,16 @@ func (v *estValidator) parenthesizedPattern(n ast.Node) {
 		return
 	}
 	v.error(n, "Invalid assignment target")
+}
+
+// forTarget checks the target of a for-in or for-of loop. An assignment
+// such as "a = 0" is not a target there, while the sloppy mode exception of
+// Annex B allows an initializer only in a "var" declaration.
+func (v *estValidator) forTarget(n ast.Node, ctx estValidationCtx) {
+	if _, ok := n.(*ast.AssignmentPattern); ok {
+		v.error(n, "Invalid assignment target")
+	}
+	v.pattern(n, ctx, estPatternAssign, nil)
 }
 
 // simpleAssignmentTarget checks the target of a compound assignment or of
@@ -415,7 +464,7 @@ func (v *estValidator) node(n ast.Node, ctx estValidationCtx) {
 			}
 			v.node(decl, ctx)
 		} else {
-			v.pattern(n.Left, ctx, estPatternAssign, nil)
+			v.forTarget(n.Left, ctx)
 		}
 		v.node(n.Right, ctx)
 		v.node(n.Body, ctx)
@@ -428,7 +477,7 @@ func (v *estValidator) node(n ast.Node, ctx estValidationCtx) {
 		if decl, ok := n.Left.(*ast.VariableDeclaration); ok {
 			v.node(decl, ctx)
 		} else {
-			v.pattern(n.Left, ctx, estPatternAssign, nil)
+			v.forTarget(n.Left, ctx)
 		}
 		v.node(n.Right, ctx)
 		v.node(n.Body, ctx)
@@ -483,6 +532,7 @@ func (v *estValidator) node(n ast.Node, ctx estValidationCtx) {
 			// by var (Annex B)
 			v.headDeclarations(n.Param, n.Body)
 		}
+		v.catchParamConflicts(n)
 
 	case *ast.FunctionDeclaration:
 		v.function(n, n.ID, n.Params, n.Body, false, false, ctx)
@@ -492,6 +542,7 @@ func (v *estValidator) node(n ast.Node, ctx estValidationCtx) {
 		if p, ok := n.Parent.(*ast.Property); ok && (p.Method || p.Kind == "get" || p.Kind == "set") {
 			isMethod = true
 		}
+		v.setterRestParam(n)
 		v.function(n, n.ID, n.Params, n.Body, isMethod, false, ctx)
 
 	case *ast.ArrowFunctionExpression:
@@ -1055,6 +1106,82 @@ func (v *estValidator) scopeDeclarations(stmts []ast.Node, ctx estValidationCtx,
 				break
 			}
 		}
+	}
+}
+
+// catchParamConflicts reports a let, const, class or function declaration
+// directly in the body of a catch clause that declares a name of the catch
+// parameter. Annex B allows only var declarations of such a name.
+func (v *estValidator) catchParamConflicts(n *ast.CatchClause) {
+	body, ok := n.Body.(*ast.BlockStatement)
+	if !ok || n.Param == nil {
+		return
+	}
+	names := make(map[string]bool)
+	boundNames(n.Param, func(id *ast.Identifier) { names[id.Name] = true })
+	report := func(id *ast.Identifier) bool {
+		if names[id.Name] {
+			v.error(id, fmt.Sprintf("The symbol %q has already been declared", id.Name))
+			return true
+		}
+		return false
+	}
+	for _, s := range body.Body {
+		switch s := s.(type) {
+		case *ast.VariableDeclaration:
+			if s.Kind == "var" {
+				continue
+			}
+			reported := false
+			for _, d := range s.Declarations {
+				if d, ok := d.(*ast.VariableDeclarator); ok && !reported {
+					boundNames(d.ID, func(id *ast.Identifier) {
+						if !reported {
+							reported = report(id)
+						}
+					})
+				}
+			}
+			if reported {
+				return
+			}
+		case *ast.ClassDeclaration:
+			if id, ok := s.ID.(*ast.Identifier); ok && report(id) {
+				return
+			}
+		case *ast.FunctionDeclaration:
+			if id, ok := s.ID.(*ast.Identifier); ok && report(id) {
+				return
+			}
+		}
+	}
+}
+
+// setterRestParam reports a setter whose parameter is a rest parameter.
+// espree reports the rest element and Babel the setter.
+func (v *estValidator) setterRestParam(fn *ast.FunctionExpression) {
+	var member ast.Node
+	switch p := fn.Parent.(type) {
+	case *ast.MethodDefinition:
+		if p.Kind == "set" {
+			member = p
+		}
+	case *ast.Property:
+		if p.Kind == "set" {
+			member = p
+		}
+	}
+	if member == nil || len(fn.Params) == 0 {
+		return
+	}
+	rest, ok := fn.Params[0].(*ast.RestElement)
+	if !ok {
+		return
+	}
+	if v.babel {
+		v.error(member, "A setter cannot have a rest parameter")
+	} else {
+		v.error(rest, "A setter cannot have a rest parameter")
 	}
 }
 

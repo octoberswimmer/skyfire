@@ -100,7 +100,6 @@ var skippedProps = map[string]bool{
 	"Identifier.value":                  true,
 	"PrivateIdentifier.value":           true,
 	"JSXIdentifier.value":               true,
-	"RestElement.value":                 true,
 	"ImportExpression.attributes":       true,
 	"ImportDeclaration.assertions":      true,
 	"ExportAllDeclaration.assertions":   true,

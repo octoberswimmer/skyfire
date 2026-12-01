@@ -1,0 +1,1 @@
+{"parser":"babel","error":{"message":"Identifier 'a' has already been declared. (1:23)","line":1,"column":23,"index":23}}

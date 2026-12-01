@@ -1,0 +1,1 @@
+{"parser":"babel","error":{"message":"A 'set' accessor function argument must not be a rest parameter. (1:10)","line":1,"column":10,"index":10}}

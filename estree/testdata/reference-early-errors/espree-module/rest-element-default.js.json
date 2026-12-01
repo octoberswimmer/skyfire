@@ -1,0 +1,1 @@
+{"parser":"espree","error":{"message":"Rest elements cannot have a default value","line":1,"column":5,"index":4}}

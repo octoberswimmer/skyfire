@@ -19,14 +19,14 @@ func (est *estreeState) exprTypeArgs(e js_ast.E) ast.Node {
 // attachExprTS sets the type annotation of an identifier expression that
 // is used as an arrow function parameter.
 func (c *estConv) attachExprTS(n *ast.Identifier, e js_ast.Expr) {
-	if info := c.est.exprTS[e.Data]; info != nil {
+	if info := c.est.exprTSOf(e); info != nil {
 		n.TypeAnnotation = info.typeAnnotation
 		n.Optional = info.optional
 	}
 }
 
 func (c *estConv) withExprTS(e js_ast.Expr, r estRange) estRange {
-	if info := c.est.exprTS[e.Data]; info != nil && info.end > r.end {
+	if info := c.est.exprTSOf(e); info != nil && info.end > r.end {
 		r.end = info.end
 	}
 	return r

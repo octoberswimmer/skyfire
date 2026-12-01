@@ -29,6 +29,10 @@ type estreeState struct {
 	exprs  map[js_ast.E]estRange
 	parens map[js_ast.E]estRange
 
+	// The outermost parentheses around expressions of the types that
+	// isZeroSizeExpr lists, keyed by the start of the expression
+	zeroParens map[int32]estRange
+
 	// Ranges recorded for a statement, innermost first. A statement such as
 	// "export const x = 1" is recorded once for "const x = 1" and once more
 	// with the "export" keyword.
@@ -50,10 +54,13 @@ type estreeState struct {
 	props     map[logger.Loc]*estProp
 	bindingTS map[js_ast.B]*estBinding
 	exprTS    map[js_ast.E]*estBinding
-	stmtTS    map[js_ast.S]*estStmt
-	clauseTS  map[logger.Loc]*estClause
-	arrows    map[*js_ast.EArrow]*estFn
-	typeArgs  map[js_ast.E]ast.Node
+	// exprTS for expressions of the types that isZeroSizeExpr lists ("this"
+	// as an arrow function parameter), keyed by the start of the expression
+	zeroExprTS map[int32]*estBinding
+	stmtTS     map[js_ast.S]*estStmt
+	clauseTS   map[logger.Loc]*estClause
+	arrows     map[*js_ast.EArrow]*estFn
+	typeArgs   map[js_ast.E]ast.Node
 
 	// Statements with modifier lists that TypeScript accepts and esbuild
 	// does not
@@ -65,6 +72,10 @@ type estreeState struct {
 	// Rest parameters of the typescript-estree flavor, which may be followed
 	// by other parameters
 	restParams map[js_ast.B]bool
+
+	// Array pattern elements of the typescript-estree flavor that are rest
+	// elements, which may be followed by other elements
+	restElements map[js_ast.B]bool
 
 	// Start offsets of "yield" in the parameters of an arrow function inside
 	// a generator. TypeScript parses such a "yield" as an identifier.
@@ -169,6 +180,7 @@ func newESTreeState(flavor ast.Flavor) *estreeState {
 		flavor:     flavor,
 		exprs:      make(map[js_ast.E]estRange),
 		parens:     make(map[js_ast.E]estRange),
+		zeroParens: make(map[int32]estRange),
 		stmts:      make(map[js_ast.S][]estRange),
 		bindings:   make(map[js_ast.B]estRange),
 		directives: make(map[*js_ast.SExpr]bool),
@@ -178,6 +190,7 @@ func newESTreeState(flavor ast.Flavor) *estreeState {
 		props:      make(map[logger.Loc]*estProp),
 		bindingTS:  make(map[js_ast.B]*estBinding),
 		exprTS:     make(map[js_ast.E]*estBinding),
+		zeroExprTS: make(map[int32]*estBinding),
 		stmtTS:     make(map[js_ast.S]*estStmt),
 		clauseTS:   make(map[logger.Loc]*estClause),
 		arrows:     make(map[*js_ast.EArrow]*estFn),
@@ -189,7 +202,8 @@ func newESTreeState(flavor ast.Flavor) *estreeState {
 
 // isZeroSizeExpr reports whether an expression type has no fields. All
 // pointers to values of such a type may be equal, so these expressions
-// cannot be keys of the maps above. Their ranges come from the token list.
+// cannot be keys of the maps above. Their ranges come from the token list,
+// and the parentheses around them are in zeroParens.
 func isZeroSizeExpr(e js_ast.E) bool {
 	switch e.(type) {
 	case *js_ast.EMissing, *js_ast.ENull, *js_ast.ESuper, *js_ast.EThis, *js_ast.EUndefined:
@@ -202,7 +216,11 @@ func isZeroSizeExpr(e js_ast.E) bool {
 // first range recorded for an expression is its own range. A later, wider
 // range is the range of parentheses around it.
 func (p *parser) estNoteExpr(expr js_ast.Expr, start int32, end int32) {
-	if expr.Data == nil || isZeroSizeExpr(expr.Data) {
+	if expr.Data == nil {
+		return
+	}
+	if isZeroSizeExpr(expr.Data) {
+		p.estNoteZeroSizeParens(expr, start, end)
 		return
 	}
 	r := estRange{start, end}
@@ -215,9 +233,42 @@ func (p *parser) estNoteExpr(expr js_ast.Expr, start int32, end int32) {
 	p.est.exprs[expr.Data] = r
 }
 
+// estNoteZeroSizeParens records a range of an expression of a type that
+// isZeroSizeExpr lists when it is a pair of parentheses around the
+// expression, as in "(this)".
+func (p *parser) estNoteZeroSizeParens(expr js_ast.Expr, start int32, end int32) {
+	if _, ok := expr.Data.(*js_ast.EMissing); ok {
+		return
+	}
+	src := p.source.Contents
+	if start >= expr.Loc.Start || end <= start || int(end) > len(src) || src[start] != '(' || src[end-1] != ')' {
+		return
+	}
+	if old, ok := p.est.zeroParens[expr.Loc.Start]; ok && (start > old.start || end < old.end) {
+		return
+	}
+	p.est.zeroParens[expr.Loc.Start] = estRange{start, end}
+}
+
+// zeroSizeParens returns the outermost parentheses around an expression of
+// a type that isZeroSizeExpr lists.
+func (est *estreeState) zeroSizeParens(expr js_ast.Expr) (estRange, bool) {
+	if !isZeroSizeExpr(expr.Data) {
+		return estRange{}, false
+	}
+	if _, ok := expr.Data.(*js_ast.EMissing); ok {
+		return estRange{}, false
+	}
+	r, ok := est.zeroParens[expr.Loc.Start]
+	return r, ok
+}
+
 // estOuterStart returns where an expression starts, including any
 // parentheses around it.
 func (p *parser) estOuterStart(expr js_ast.Expr) int32 {
+	if r, ok := p.est.zeroSizeParens(expr); ok {
+		return r.start
+	}
 	if r, ok := p.est.parens[expr.Data]; ok {
 		return r.start
 	}
@@ -230,6 +281,9 @@ func (p *parser) estOuterStart(expr js_ast.Expr) int32 {
 // estOuterEnd returns where an expression ends, including any parentheses
 // around it.
 func (p *parser) estOuterEnd(expr js_ast.Expr) int32 {
+	if r, ok := p.est.zeroSizeParens(expr); ok {
+		return r.end
+	}
 	if r, ok := p.est.parens[expr.Data]; ok {
 		return r.end
 	}
@@ -318,13 +372,26 @@ func (p *parser) estBindingTS(b js_ast.B) *estBinding {
 	return info
 }
 
-func (p *parser) estExprTS(e js_ast.E) *estBinding {
-	info := p.est.exprTS[e]
+func (p *parser) estExprTS(e js_ast.Expr) *estBinding {
+	info := p.est.exprTSOf(e)
 	if info == nil {
 		info = &estBinding{end: -1}
-		p.est.exprTS[e] = info
+		if isZeroSizeExpr(e.Data) {
+			p.est.zeroExprTS[e.Loc.Start] = info
+		} else {
+			p.est.exprTS[e.Data] = info
+		}
 	}
 	return info
+}
+
+// exprTSOf returns the TypeScript information recorded for an expression
+// that becomes an arrow function parameter, or nil.
+func (est *estreeState) exprTSOf(e js_ast.Expr) *estBinding {
+	if isZeroSizeExpr(e.Data) {
+		return est.zeroExprTS[e.Loc.Start]
+	}
+	return est.exprTS[e.Data]
 }
 
 func (p *parser) estStmtTS(s js_ast.S) *estStmt {

@@ -1,0 +1,1 @@
+{"parser":"typescript-estree","error":{"message":"Identifier expected. 'this' is a reserved word that cannot be used here.","line":1,"column":8,"index":8}}
