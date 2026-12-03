@@ -1,1 +1,1 @@
-{"parser":"typescript-estree","ast":{"type":"Program","range":[10,10],"body":[],"comments":[],"sourceType":"module","tokens":[],"loc":{"end":{"column":0,"line":2},"start":{"column":0,"line":2}}}}
+{"parser":"typescript-estree","ast":{"type":"Program","range":[0,10],"body":[],"comments":[],"sourceType":"module","tokens":[],"loc":{"end":{"column":0,"line":2},"start":{"column":0,"line":1}}}}

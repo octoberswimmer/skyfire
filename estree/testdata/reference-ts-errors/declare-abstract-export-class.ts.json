@@ -1,0 +1,1 @@
+{"parser":"typescript-estree","error":{"message":"'export' modifier must precede 'abstract' modifier.","line":1,"column":17,"index":17}}

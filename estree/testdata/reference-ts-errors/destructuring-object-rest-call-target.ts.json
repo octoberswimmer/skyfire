@@ -1,0 +1,1 @@
+{"parser":"typescript-estree","error":{"message":"The target of an object rest assignment must be a variable or a property access.","line":1,"column":6,"index":6}}

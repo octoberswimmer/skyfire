@@ -1,0 +1,1 @@
+{"parser":"typescript-estree","error":{"message":"The left-hand side of an assignment expression must be a variable or a property access.","line":1,"column":2,"index":2}}

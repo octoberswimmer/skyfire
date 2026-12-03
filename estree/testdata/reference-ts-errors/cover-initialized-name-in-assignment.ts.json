@@ -1,0 +1,1 @@
+{"parser":"typescript-estree","error":{"message":"Did you mean to use a ':'? An '=' can only follow a property name when the containing object literal is part of a destructuring pattern.","line":1,"column":8,"index":8}}

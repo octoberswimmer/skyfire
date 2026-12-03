@@ -1,0 +1,1 @@
+{"parser":"typescript-estree","error":{"message":"An object member cannot be declared optional.","line":1,"column":13,"index":13}}

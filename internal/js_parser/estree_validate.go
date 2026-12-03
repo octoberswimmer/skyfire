@@ -602,6 +602,10 @@ func (v *estValidator) node(n ast.Node, ctx estValidationCtx) {
 
 	case *ast.NewExpression:
 		v.newWithOptionalChain(n)
+		if _, isSuper := n.Callee.(*ast.Super); isSuper && v.babel {
+			// new super() (Babel 7.29.15)
+			v.error(n.Callee, "Cannot use new with super(...).")
+		}
 		v.children(n, ctx)
 
 	case *ast.ImportDeclaration:
@@ -741,11 +745,12 @@ func (v *estValidator) class(n ast.Node, id ast.Node, superClass ast.Node, body 
 	v.stmts(decorators, ctx)
 	ctx.strict = true
 	if id, ok := id.(*ast.Identifier); ok {
-		if isDecl && !v.babel {
+		if isDecl || v.babel {
 			v.binding(id, ctx, true)
 		} else {
-			// Babel does not reject class names "eval" and "arguments", and
-			// espree rejects them only for class declarations
+			// espree rejects the class names "eval" and "arguments" only
+			// for class declarations; Babel (since 7.29.15) rejects them
+			// for class expressions too
 			v.identifierName(id, ctx)
 		}
 	}
@@ -1452,8 +1457,15 @@ func (p *parser) validateTSESTree(program *ast.Program) {
 					}
 				}
 			}
+			v.tsAssignmentPattern(n.Left)
 		case *ast.NewExpression:
 			v.newWithOptionalChain(n)
+		case *ast.ForOfStatement:
+			v.tsAssignmentPattern(n.Left)
+		case *ast.ObjectExpression:
+			v.tsObjectLiteral(n)
+		case *ast.ClassDeclaration:
+			v.tsExportAfterAbstract(n)
 		case *ast.UpdateExpression:
 			if !tsValidAssignmentTarget(n.Argument) {
 				offset := v.est.byteStart(n.Argument)
@@ -1464,6 +1476,9 @@ func (p *parser) validateTSESTree(program *ast.Program) {
 				v.errorAt(offset, "Invalid assignment target")
 			}
 		case *ast.AssignmentExpression:
+			if n.Operator == "=" {
+				v.tsAssignmentPattern(n.Left)
+			}
 			switch n.Left.(type) {
 			case *ast.UnaryExpression, *ast.BinaryExpression, *ast.LogicalExpression, *ast.UpdateExpression,
 				*ast.AwaitExpression, *ast.ConditionalExpression, *ast.ArrowFunctionExpression, *ast.YieldExpression,
@@ -1511,6 +1526,145 @@ func (v *estValidator) tsTemplate(n *ast.TemplateLiteral) {
 		}
 		if i := findLegacyOctalEscape(v.src[start:end]); i >= 0 {
 			v.errorAt(start+int32(i), "Legacy octal escape sequences cannot be used in template literals")
+			return
+		}
+	}
+}
+
+// The checks below are those that typescript-estree 8.74.0 added for object
+// and array literals that are destructuring assignment targets, for object
+// literal methods and for the order of modifiers.
+
+const tsInvalidDestructuringTarget = "The left-hand side of an assignment expression must be a variable or a property access."
+
+// tsAssignmentPattern checks the elements of an object or array literal
+// that is the target of a destructuring assignment or of a for-in or for-of
+// loop. Binding patterns are not checked: TypeScript parses only names and
+// patterns there.
+func (v *estValidator) tsAssignmentPattern(n ast.Node) {
+	switch n := n.(type) {
+	case *ast.ObjectPattern:
+		for _, p := range n.Properties {
+			switch p := p.(type) {
+			case *ast.Property:
+				if p.Method || p.Kind == "get" || p.Kind == "set" {
+					v.errorAt(v.tsPropertyNameStart(p), "Property assignment expected.")
+				} else if !p.Shorthand {
+					v.tsDestructuringTarget(p.Value, tsInvalidDestructuringTarget)
+				}
+			case *ast.RestElement:
+				v.tsDestructuringTarget(p.Argument, "The target of an object rest assignment must be a variable or a property access.")
+			}
+		}
+	case *ast.ArrayPattern:
+		for _, element := range n.Elements {
+			switch element := element.(type) {
+			case nil:
+			case *ast.RestElement:
+				if initializer, ok := element.Argument.(*ast.AssignmentPattern); ok && !v.parenthesized(initializer) {
+					if i := v.tokenIndexAfter(initializer.Left); i >= 0 {
+						v.errorAt(v.est.fromOffset16(v.tokens[i].Range[0]), "A rest element cannot have an initializer.")
+					}
+					continue
+				}
+				v.tsDestructuringTarget(element.Argument, tsInvalidDestructuringTarget)
+			default:
+				v.tsDestructuringTarget(element, tsInvalidDestructuringTarget)
+			}
+		}
+	}
+}
+
+// tsDestructuringTarget checks an element of a destructuring assignment,
+// "b" in "({ a: b } = x)" or "[b = 1] = x": without its default value, it
+// must be a valid assignment target or an object or array literal, which is
+// checked in turn.
+func (v *estValidator) tsDestructuringTarget(n ast.Node, message string) {
+	target := n
+	if initializer, ok := n.(*ast.AssignmentPattern); ok && !v.parenthesized(initializer) {
+		target = initializer.Left
+	}
+	switch target.(type) {
+	case *ast.ObjectPattern, *ast.ArrayPattern:
+		// A parenthesized literal is a parenthesized expression to
+		// TypeScript, which is not a valid target
+		if !v.parenthesized(target) {
+			v.tsAssignmentPattern(target)
+			return
+		}
+	default:
+		if tsValidAssignmentTarget(target) {
+			return
+		}
+	}
+	offset := v.est.byteStart(target)
+	if i := v.tokenIndex(target.GetRange()[0]); i > 0 && v.parenthesized(target) {
+		offset = v.est.fromOffset16(v.tokens[i-1].Range[0])
+	}
+	v.errorAt(offset, message)
+}
+
+// tsObjectLiteral checks an object literal that is not a destructuring
+// target: a shorthand property cannot have a default value, and a method or
+// accessor cannot be optional.
+func (v *estValidator) tsObjectLiteral(n *ast.ObjectExpression) {
+	for _, p := range n.Properties {
+		p, ok := p.(*ast.Property)
+		if !ok {
+			continue
+		}
+		if initializer, ok := p.Value.(*ast.AssignmentPattern); ok && p.Shorthand {
+			if i := v.tokenIndexAfter(initializer.Left); i >= 0 {
+				v.errorAt(v.est.fromOffset16(v.tokens[i].Range[0]), "Did you mean to use a ':'? An '=' can only follow a property name when the containing object literal is part of a destructuring pattern.")
+			}
+		}
+		if (p.Method || p.Kind == "get" || p.Kind == "set") && p.Optional {
+			for i := v.tokenIndexAfter(p.Key); i >= 0 && i < len(v.tokens) && v.tokens[i].Range[0] < p.Value.GetRange()[0]; i++ {
+				if v.tokens[i].Value == "?" {
+					v.errorAt(v.est.fromOffset16(v.tokens[i].Range[0]), "An object member cannot be declared optional.")
+					break
+				}
+			}
+		}
+	}
+}
+
+// tsPropertyNameStart is the offset of a property's name, which for a
+// computed name is its "[".
+func (v *estValidator) tsPropertyNameStart(p *ast.Property) int32 {
+	if p.Computed {
+		if i := v.tokenIndex(p.Key.GetRange()[0]); i > 0 {
+			for j := i - 1; j >= 0; j-- {
+				if v.tokens[j].Value == "[" {
+					return v.est.fromOffset16(v.tokens[j].Range[0])
+				}
+			}
+		}
+	}
+	return v.est.byteStart(p.Key)
+}
+
+// tsExportAfterAbstract reports "abstract export class": the export
+// modifier must come first.
+func (v *estValidator) tsExportAfterAbstract(n *ast.ClassDeclaration) {
+	if !n.Abstract {
+		return
+	}
+	start := n.GetRange()[0]
+	if len(n.Decorators) > 0 {
+		start = n.Decorators[len(n.Decorators)-1].GetRange()[1]
+	}
+	abstract := false
+	for i := sort.Search(len(v.tokens), func(i int) bool { return v.tokens[i].Range[0] >= start }); i < len(v.tokens); i++ {
+		switch v.tokens[i].Value {
+		case "abstract":
+			abstract = true
+		case "export":
+			if abstract {
+				v.errorAt(v.est.fromOffset16(v.tokens[i].Range[0]), "'export' modifier must precede 'abstract' modifier.")
+				return
+			}
+		case "class":
 			return
 		}
 	}

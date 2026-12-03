@@ -143,15 +143,8 @@ func ParseESTree(log logger.Log, source logger.Source, opts ESTreeOptions) (prog
 
 	start, end := int32(0), int32(len(source.Contents))
 	if c.ts {
-		// The Program starts at the first token other than a #! line, or at
-		// the end when there is none
-		start = end
-		for _, t := range c.p.lexer.Tokens {
-			if t.Kind != js_lexer.THashbang && t.Kind != js_lexer.TEndOfFile {
-				start = t.Start
-				break
-			}
-		}
+		// The Program covers the whole text (typescript-estree 8.74.0; up
+		// to 8.68.0 it started at the first token)
 	} else if c.babel {
 		// @babel/eslint-parser's convertProgramNode starts the Program at
 		// the first statement and ends it at the end of the source, or at

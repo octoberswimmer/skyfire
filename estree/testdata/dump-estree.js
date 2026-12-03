@@ -103,7 +103,9 @@ if (!modulesDir) {
 // node_modules would, so that package "exports" maps are honored.
 const requireFromModules = require("module").createRequire(path.join(path.resolve(modulesDir), "..", "resolve.js"));
 const espree = parserName === "babel" ? null : requireFromModules("espree");
-const tsestree = parserName === "babel" ? null : requireFromModules("@typescript-eslint/typescript-estree");
+// The copy of typescript-estree that @typescript-eslint/parser loads, which
+// may be another version than the one at the top of node_modules
+const tsestree = parserName === "babel" ? null : require("module").createRequire(requireFromModules.resolve("@typescript-eslint/parser/package.json"))("@typescript-eslint/typescript-estree");
 
 let babelParser = null;
 let babelParserOptions = null;

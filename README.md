@@ -97,20 +97,23 @@ ast.Walk(program, func(n ast.Node) bool {
   `ast.ESTreeVisitorKeys` and `ast.TSESTreeVisitorKeys` hold the key lists of
   `eslint-visitor-keys` and `@typescript-eslint/visitor-keys`. `Prop(name)`
   returns a property by its ESTree name.
-- The reference parsers are those of Salesforce Code Analyzer 5.16.0
+- The reference parsers are those of Salesforce Code Analyzer 5.17.0
   (`@salesforce/plugin-code-analyzer`, with
-  `@salesforce/code-analyzer-eslint-engine` 0.47.0): ESLint 9.39.5, espree
+  `@salesforce/code-analyzer-eslint-engine` 0.48.0): ESLint 9.39.5, espree
   10.4.0 with acorn 8.18.0 and acorn-jsx 5.3.2, `@babel/eslint-parser`
   7.25.9 (the copy `@salesforce/eslint-config-lwc` loads, which Code
   Analyzer uses for `.js` files) with `@babel/core` 7.26.10 and
-  `@babel/parser` 7.29.7, and `@typescript-eslint/typescript-estree` 8.68.0
-  with TypeScript 5.9.3. The files under `estree/testdata/reference*` were
-  written with these versions.
+  `@babel/parser` 7.29.15, and `@typescript-eslint/typescript-estree` 8.74.0
+  (the copy `@typescript-eslint/parser` loads) with TypeScript 5.9.3. The
+  files under `estree/testdata/reference*` were written with these
+  versions.
 - `Options.Flavor` selects the conventions of espree or typescript-estree.
   By default JavaScript uses espree's and TypeScript uses typescript-estree's.
   The flavors differ in the TypeScript properties written by
-  `estree.MarshalJSON`, the end of the Program range, `sourceType`, the
-  classification of some tokens and whether a `#!` line is a comment.
+  `estree.MarshalJSON`, the Program range (with typescript-estree's it
+  covers the whole text; with espree's it starts at the first statement and
+  ends at the last token), `sourceType`, the classification of some tokens
+  and whether a `#!` line is a comment.
 - `Options.SourceType` is `"module"` (the default), `"script"` or
   `"commonjs"`. As in espree, a commonjs source is a script in which
   `return` may appear outside functions, and `Program.SourceType` is
@@ -370,7 +373,7 @@ in `estree/testdata/reference-ts-errors`.
 The `csstree` package parses CSS into the syntax tree of
 [CSSTree](https://github.com/csstree/csstree), the tree that
 [`@eslint/css`](https://github.com/eslint/css) gives ESLint rules. The
-reference versions are those of Salesforce Code Analyzer 5.16.0:
+reference versions are those of Salesforce Code Analyzer 5.16.0 and 5.17.0:
 `@eslint/css` 0.9.0 with `@eslint/css-tree` 3.6.9, with Code Analyzer's
 language options (`tolerant: true`).
 
@@ -466,7 +469,7 @@ The `eshtml` package parses HTML into the tree that
 gives ESLint: a port of es-html-parser 1.0.0-alpha.8 and of
 `@html-eslint/parser`'s `parseForESLint` (both MIT; the license texts are in
 `eshtml/LICENSE-es-html-parser` and `eshtml/LICENSE-html-eslint-parser`), as
-installed with Salesforce Code Analyzer 5.16.0.
+installed with Salesforce Code Analyzer 5.16.0 and 5.17.0.
 
 ```go
 import "github.com/octoberswimmer/skyfire/eshtml"
